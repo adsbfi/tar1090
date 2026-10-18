@@ -20,6 +20,7 @@ function PlaneObject(icao) {
 
     // Track history as a series of line segments
     this.elastic_feature = null;
+    this.heading_feature = null;
     this.track_linesegs = [];
     this.history_size = 0;
     this.trace = []; // save last 30 seconds of positions
@@ -83,7 +84,8 @@ PlaneObject.prototype.setNull = function() {
     this.nav_heading    = null;
     this.nav_modes      = null;
     this.nav_qnh        = null;
-    this.rc				= null;
+    this.rc             = null;
+    this.spi            = null;
 
     this.rotation       = 0;
     this.rotationCache = 999;
@@ -136,6 +138,9 @@ PlaneObject.prototype.setNull = function() {
     this.msgs978   = 0;
     this.messageRate = 0;
     this.messageRateOld = 0;
+
+    this.airline = null;
+    this.airlineKey = null;
 };
 
 function planeCloneState(target, source) {
@@ -167,6 +172,7 @@ function planeCloneState(target, source) {
     target.nav_modes = source.nav_modes;
     target.nav_qnh = source.nav_qnh;
     target.rc = source.rc;
+    target.spi = source.spi;
     target.rotation = source.rotation;
     target.rotationCache = source.rotationCache;
     target.nac_p = source.nac_p;
@@ -247,6 +253,10 @@ PlaneObject.prototype.isFiltered = function() {
     if (this.selected)
         return false;
 
+    // aiscatcher layer switched off: hide the ships from the table as well
+    if (this.dataSource == 'ais' && g.aiscatcherLayer && !g.aiscatcherLayer.getVisible())
+        return true;
+
     if (noRegOnly && (
         (this.registration || this.icao.startsWith('~'))
         || (this.category && this.category.startsWith('C'))
@@ -259,7 +269,14 @@ PlaneObject.prototype.isFiltered = function() {
     }
 
     for (const filter of filters_active) {
-        if (!this[filter.field] || !this[filter.field].toUpperCase().match(filter.PATTERN)) {
+        const value = this[filter.field];
+        if (!value) {
+            return true;
+        }
+        const index = value.toUpperCase().search(filter.PATTERN);
+        // placeholder names (no callsign / empty callsign) only match from the start (#419)
+        const placeholder = filter.field == 'name' && (value == 'no callsign' || value == 'empty callsign');
+        if (placeholder ? index != 0 : index < 0) {
             //this[filter.field] && console.log(this[filter.field].toUpperCase() + ' ' + filter.PATTERN);
             return true;
         }
@@ -740,6 +757,12 @@ PlaneObject.prototype.getMarkerColor = function(options) {
         l = 40;
     }
 
+    if (this.spi == 1) {
+        h = ColorByAlt.ident.h;
+        s = ColorByAlt.ident.s;
+        l = ColorByAlt.ident.l;
+    }
+
     if (h < 0) {
         h = (h % 360) + 360;
     } else if (h >= 360) {
@@ -839,8 +862,9 @@ PlaneObject.prototype.updateIcon = function() {
     let labelText = null;
 
     if ( g.enableLabels && (!multiSelect || (multiSelect && this.selected)) &&
+        (this.dataSource != "ais" || g.zoomLvl >= labelZoomAIS) &&
         (
-            (g.zoomLvl >= labelZoom && this.altitude != "ground" && this.dataSource != "ais")
+            (g.zoomLvl >= labelZoom && this.altitude != "ground")
             || (g.zoomLvl >= labelZoomGround - 2 && this.speed > 5 && !this.fakeHex)
             || (g.zoomLvl >= labelZoomGround + 0 && !this.fakeHex)
             || (g.zoomLvl >= labelZoomGround + 1)
@@ -848,13 +872,13 @@ PlaneObject.prototype.updateIcon = function() {
         )
     ) {
         let callsign = "";
-        if (this.flight && this.flight.trim() && !(this.dataSource == "ais" && !g.extendedLabels))
+        if (this.flight && this.flight.trim())
             callsign =  this.flight.trim();
         else if (this.registration)
             callsign =  'reg: ' + this.registration;
         else
             callsign =   'hex: ' + this.icao;
-        if ((useRouteAPI || this.dataSource == "ais") && this.routeString) {
+        if (useRouteAPI && this.dataSource != "ais" && this.routeString) {
             if (0 && g.extendedLabels) {
                 callsign += ' - ' + this.routeString;
             } else {
@@ -1577,6 +1601,7 @@ PlaneObject.prototype.updateData = function(now, last, data, init) {
     this.nav_qnh = data.nav_qnh;
     this.geom_rate = data.geom_rate;
     this.rc = data.rc;
+    this.spi = data.spi;
     if (!replay || data.squawk != null)
         this.squawk = (data.squawk == null) ? null : `${data.squawk}`;
     this.wd = data.wd;
@@ -1926,6 +1951,10 @@ PlaneObject.prototype.updateLines = function() {
         this.trail_features.removeFeature(this.elastic_feature);
         this.elastic_feature = null;
     }
+    if (this.heading_feature) {
+        this.trail_features.removeFeature(this.heading_feature);
+        this.heading_feature = null;
+    }
 
     // create any missing fixed line features
 
@@ -2081,6 +2110,25 @@ PlaneObject.prototype.updateLines = function() {
         trail_add.push(this.elastic_feature);
     }
 
+    // dashed line in the direction of travel for the selected aircraft
+    if (headingLineMinutes > 0 && !showTrace && this.selected && !SelectedAllPlanes
+        && this.track != null && this.gs > 0 && this.altitude != "ground" && this.seen_pos < 15) {
+        const distance = this.gs * 1852 / 60 * headingLineMinutes; // knots to meters
+        const end = TAR.utils.geodesic_destination(this.position, this.track * Math.PI / 180, distance);
+        let line = new ol.geom.LineString([this.position, end]);
+        line.transform('EPSG:4326', 'EPSG:3857');
+        this.heading_feature = new ol.Feature(line);
+        this.heading_feature.setStyle(new ol.style.Style({
+            stroke: new ol.style.Stroke({
+                color: monochromeTracks || hslToRgb(altitudeColor(this.altitude)),
+                width: newWidth,
+                lineDash: [4 * newWidth, 6 * newWidth],
+            })
+        }));
+        this.heading_feature.hex = this.icao;
+        trail_add.push(this.heading_feature);
+    }
+
 
     if (trail_add.length > 0)
         this.trail_features.addFeatures(trail_add);
@@ -2106,6 +2154,7 @@ PlaneObject.prototype.removeTrail = function() {
         delete this.track_linesegs[i].label;
     }
     this.elastic_feature = null;
+    this.heading_feature = null;
 };
 
 // This is to remove the line from the screen if we deselect the plane
@@ -2537,6 +2586,7 @@ PlaneObject.prototype.updateTraceData = function(state, _now) {
         this.baro_rate = data.baro_rate;
         this.geom_rate = data.geom_rate;
         this.rc = data.rc;
+        this.spi = data.spi;
         this.squawk = (data.squawk == null) ? null : `${data.squawk}`;
 
         this.wd = data.wd;
@@ -2796,8 +2846,34 @@ PlaneObject.prototype.setTypeFlagsReg = function(data) {
         if (this.pia)
             this.registration = null;
     }
-    if (data.r) this.registration = `${data.r}`;
+    if (data.r) {
+        const newRegistration = `${data.r}`;
+        if (newRegistration !== this.registration) {
+            this.registration = newRegistration;
+            this.clearAirlineCache();
+        }
+    }
 }
+
+PlaneObject.prototype.clearAirlineCache = function() {
+    this.airline = null;
+    this.airlineKey = null;
+};
+
+PlaneObject.prototype.getAirline = function() {
+    if (!airlineLookup || !operatorsCache || typeof lookupAirlineForCallsign !== 'function') {
+        return null;
+    }
+    const callsign = this.name || '';
+    const registration = this.registration || '';
+    const key = `${callsign}|${registration}`;
+    if (this.airlineKey === key) {
+        return this.airline;
+    }
+    this.airlineKey = key;
+    this.airline = lookupAirlineForCallsign(callsign, registration);
+    return this.airline;
+};
 
 PlaneObject.prototype.checkForDB = function(data) {
     if (!this.dbinfoLoaded && this.icao >= 'ae6620' && this.icao <= 'ae6899') {
@@ -2926,8 +3002,12 @@ PlaneObject.prototype.routeCheck = function() {
         // we have all the pieces that allow us to lookup a route
         let route_check = { 'callsign': currentName, icao: this.icao};
         if (!this.position) {
-            // no lookup (for now)
-            return;
+            if (routeApiUrl.includes("adsb.im") && this.messages > 100) {
+                // check without plausibility check if we have received enough messages
+            } else {
+                // no lookup (for now)
+                return;
+            }
         } else if (showTrace || replay) {
             if (!routeApiUrl.includes("adsb.im")) {
                 route_check['lat'] = this.position[1];
@@ -3079,6 +3159,7 @@ function routeDoLookup() {
 }
 
 PlaneObject.prototype.setFlight = function(flight) {
+    const oldName = this.name;
     if (flight == null) {
         if (now - this.flightTs > 10 * 60) {
             this.flight = null;
@@ -3091,6 +3172,9 @@ PlaneObject.prototype.setFlight = function(flight) {
         this.flight = `${flight}`;
         this.name = this.flight.trim() || 'empty callsign';
         this.flightTs = now;
+    }
+    if (this.name !== oldName) {
+        this.clearAirlineCache();
     }
 }
 

@@ -133,7 +133,7 @@ let lastRequestBox = '';
 let nextQuerySelected = 0;
 let enableDynamicCachebusting = false;
 g.lastRefreshInt = 1000;
-let reapTimeout = globeIndex ? 240 : 480;
+let reapTimeout = globeIndex ? 4 * 60 : 15 * 60;
 
 
 let baroCorrectQNH = 1013.25;
@@ -211,6 +211,25 @@ function processAircraft(ac, init, uat) {
     // Do we already have this plane object in g.planes?
     // If not make it.
     let plane = g.planes[hex]
+
+    if (!noVanish && plane && g.historyKeep && g.historyKeep[hex] && type != 'adsc') {
+        if (now - plane.last_info_server > reapTimeout) {
+
+            //console.log(`deleting ${hex} at ${now}`);
+
+            delete g.planes[plane.icao];
+            for (let i = 0; i < g.planesOrdered.length; ++i) {
+                if (g.planesOrdered[i].icao == hex) {
+                    g.planesOrdered.splice(i, 1);
+                    break;
+                }
+            }
+
+            plane.destroy();
+            plane = null;
+        }
+    }
+
 
     if (!plane) {
         plane = new PlaneObject(hex);
@@ -470,6 +489,9 @@ function fetchDone(data) {
     }
 }
 
+let operatorsCache = null;
+let operatorsCacheLoaded = false;
+
 function db_load_type_cache() {
     return jQuery.getJSON(databaseFolder + "/icao_aircraft_types2.js").done(function(typeLookupData) {
         g.type_cache = typeLookupData;
@@ -477,6 +499,69 @@ function db_load_type_cache() {
             g.planesOrdered[i].setTypeData();
         }
     });
+}
+
+function db_load_operators_cache() {
+    if (operatorsCacheLoaded) {
+        return jQuery.Deferred().resolve(operatorsCache).promise();
+    }
+    operatorsCacheLoaded = true;
+    return jQuery.getJSON(databaseFolder + "/operators.js").done(function(operatorData) {
+        operatorsCache = operatorData || {};
+    }).fail(function() {
+        operatorsCache = {};
+    });
+}
+
+function lookupAirlineForCallsign(callsign, registration) {
+    if (!airlineLookup || !operatorsCache) {
+        return null;
+    }
+    if (!callsign) {
+        return null;
+    }
+
+    // borrows approach used in FlightGazer, probably could be improved
+    let cs = callsign.replace(/\s/g, '');
+    if (cs.length < 4) {
+        return null;
+    }
+    cs = cs.toUpperCase();
+    let first4 = cs.slice(0, 4);
+    if (/^[A-Z]{4}$/.test(first4)) {
+        return null;
+    }
+    let prefix = cs.slice(0, 3);
+    if (!/^[A-Z]{3}$/.test(prefix)) {
+        return null;
+    }
+    if (registration) {
+        let regNormalized = registration.replace(/[\-\+]/g, '').toUpperCase();
+        if (regNormalized === cs) {
+            return null;
+        }
+    }
+    return operatorsCache[prefix] || null;
+}
+
+function updateSelectedAirline(selected) {
+    if (!airlineLookup) {
+        jQuery('#selected_airline_row').addClass('hidden');
+        jQuery('#selected_airline').updateText('n/a');
+        jQuery('#selected_airline').attr('title', 'Airline lookup disabled');
+        return;
+    }
+    jQuery('#selected_airline_row').removeClass('hidden');
+
+    let operatorData = selected.getAirline ? selected.getAirline() : lookupAirlineForCallsign(selected.name, selected.registration);
+    if (operatorData) {
+        let title = operatorData.c ? operatorData.c + (operatorData.r ? ' / ' + '"' + operatorData.r + '"' : '') : (operatorData.r || '');
+        jQuery('#selected_airline').updateText(operatorData.n || 'n/a');
+        jQuery('#selected_airline').attr('title', title || '');
+    } else {
+        jQuery('#selected_airline').updateText('n/a');
+        jQuery('#selected_airline').attr('title', 'No airline match');
+    }
 }
 
 g.afterLoadDone = false;
@@ -513,7 +598,7 @@ function afterFirstFetch() {
 
         geoMag = geoMagFactory(cof2Obj());
 
-        db_load_type_cache().always(function() {
+        jQuery.when(db_load_type_cache(), db_load_operators_cache()).always(function() {
             refresh();
         });
 
@@ -999,7 +1084,7 @@ function earlyInitPage() {
         loStore['sidebar_visible'] = "true";
     }
 
-    if (usp.has('allTracks')) {
+    if (usp.has('allTracks') || defaultAllTracks) {
         SelectedAllPlanes = true;
         buttonActive('#T', SelectedAllPlanes);
     }
@@ -1177,7 +1262,8 @@ function earlyInitPage() {
         }, 30000);
     }
 
-    if (loStore['enableLabels'] == 'true' || usp.has('enableLabels')) {
+    if (loStore['enableLabels'] == 'true' || usp.has('enableLabels')
+        || (loStore['enableLabels'] == undefined && defaultLabels)) {
         toggleLabels();
     }
     if (usp.has('extendedLabels')) {
@@ -1186,8 +1272,12 @@ function earlyInitPage() {
     } else if (loStore['extendedLabels']) {
         g.extendedLabels = parseInt(loStore['extendedLabels']);
         toggleExtendedLabels({ noIncrement: true });
+    } else if (defaultExtendedLabels) {
+        g.extendedLabels = parseInt(defaultExtendedLabels);
+        toggleExtendedLabels({ noIncrement: true });
     }
-    if (loStore['trackLabels'] == "true" || usp.has('trackLabels')) {
+    if (loStore['trackLabels'] == "true" || usp.has('trackLabels')
+        || (loStore['trackLabels'] == undefined && defaultTrackLabels)) {
         toggleTrackLabels();
     }
     if (loStore['tableInView'] == "true" || usp.has('tableInView')) {
@@ -2250,8 +2340,10 @@ function processBoat(feature, now, last) {
 
     ac.type = 'ais';
     ac.gs = pr.speed;
-    ac.flight = pr.callsign;
-    ac.r = pr.shipname;
+    // Maritime callsign is the ITU ship-station license - a registration-
+    // role identifier, not an operational one. A vessel is hailed by NAME.
+    ac.flight = pr.shipname || pr.callsign || String(pr.mmsi);
+    ac.r = pr.callsign;
     ac.seen = now - pr.last_signal;
 
     ac.messages  = pr.count;
@@ -2342,27 +2434,30 @@ function startPage() {
     // that is a closed circle on the sphere such that the
     // great circle distance from 'center' to each point is
     // 'radius' meters
-    utils.make_geodesic_circle = function (center, radius, points) {
-        const angularDistance = radius / 6378137.0;
-        const lon1 = center[0] * Math.PI / 180.0;
-        const lat1 = center[1] * Math.PI / 180.0;
+    // Point 'distance' meters from 'start' ([lon, lat]) along 'bearing' (radians) on the sphere
+    utils.geodesic_destination = function (start, bearing, distance) {
+        const angularDistance = distance / 6378137.0;
+        const lon1 = start[0] * Math.PI / 180.0;
+        const lat1 = start[1] * Math.PI / 180.0;
 
+        let lat2 = Math.asin(Math.sin(lat1) * Math.cos(angularDistance) +
+            Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearing));
+        let lon2 = lon1 + Math.atan2(Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(lat1),
+            Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2));
+
+        return [lon2 * 180.0 / Math.PI, lat2 * 180.0 / Math.PI];
+    }
+
+    utils.make_geodesic_circle = function (center, radius, points) {
         let geom;
         for (let i = 0; i <= points; ++i) {
             const bearing = i * 2 * Math.PI / points;
-
-            let lat2 = Math.asin(Math.sin(lat1) * Math.cos(angularDistance) +
-                Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearing));
-            let lon2 = lon1 + Math.atan2(Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(lat1),
-                Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2));
-
-            lat2 = lat2 * 180.0 / Math.PI;
-            lon2 = lon2 * 180.0 / Math.PI;
+            const point = utils.geodesic_destination(center, bearing, radius);
 
             if (!geom)
-                geom = new ol.geom.LineString([[lon2, lat2]]);
+                geom = new ol.geom.LineString([point]);
             else
-                geom.appendCoordinate([lon2, lat2]);
+                geom.appendCoordinate(point);
         }
         return geom;
     }
@@ -2538,7 +2633,7 @@ function ol_map_init() {
         }),
         controls: [new ol.control.Zoom({delta: 1, duration: 0, target: 'map_canvas',}),
             new ol.control.Attribution({collapsed: true}),
-            new ol.control.ScaleLine({units: DisplayUnits})
+            new ol.control.ScaleLine({units: units_for('distance', DisplayUnits)})
         ],
         interactions: new ol.interaction.defaults({altShiftDragRotate:false, pinchRotate:false,}),
         maxTilesLoading: 4,
@@ -2548,6 +2643,8 @@ function ol_map_init() {
     webglInit();
     console.timeEnd('webglInit');
 
+    if (showZoomLevel)
+        jQuery('#zoomLevel').show();
 
     let foundType = false;
     ol.control.LayerSwitcher.forEachRecursive(layers_group, function(lyr) {
@@ -2599,6 +2696,8 @@ function ol_map_init() {
 
             lyr.on('change:visible', function(evt) {
                 loStore['layer_' + evt.target.get('name')] = evt.target.getVisible();
+                if (evt.target.get('name') == 'aiscatcher' && loadFinished)
+                    refreshFilter();
             });
         }
     })
@@ -2624,6 +2723,9 @@ function ol_map_init() {
         activationMode: 'click', // click sucks in the current implementation
         target: 'map_canvas',
     }));
+
+    // adjust tooltip for layer selector
+    document.querySelector('button[title="Legend"]').title = "Map Layers";
 
     OLMap.on('movestart', function(event) {
         if (webgl) {
@@ -3449,6 +3551,7 @@ function refreshPhoto(selected) {
 let selCall = null;
 let selIcao = null;
 let selReg = null;
+let selAirline = null;
 
 let somethingSelected = false;
 // Refresh the detail window about the plane
@@ -3522,6 +3625,9 @@ function refreshSelected() {
             jQuery('#selected_registration').updateText("n/a");
         }
     }
+
+    updateSelectedAirline(selected);
+
     let dbFlags = "";
     if (selected.ladd)
         dbFlags += ' <a class="link" target="_blank" href="https://www.faa.gov/pilots/ladd/" rel="noreferrer">LADD</a> / ';
@@ -3576,6 +3682,9 @@ function refreshSelected() {
     if (selected.squawk == null || selected.squawk == '0000') {
         jQuery('#selected_squawk1').updateText('n/a');
         jQuery('#selected_squawk2').updateText('n/a');
+    } else if (selected.spi) {
+        jQuery('#selected_squawk1').updateText("IDENT " + selected.squawk);
+        jQuery('#selected_squawk2').updateText("IDENT " + selected.squawk);
     } else {
         jQuery('#selected_squawk1').updateText(selected.squawk);
         jQuery('#selected_squawk2').updateText(selected.squawk);
@@ -3618,7 +3727,9 @@ function refreshSelected() {
     if (selected.wd != null && selected.ws != null) {
         jQuery('#selected_wd').updateText(format_track_brief(selected.wd, true));
         jQuery('#selected_ws').updateText(format_speed_long(selected.ws, DisplayUnits));
-    } else if (!globeIndex && magResult && selected.gs != null && selected.tas != null && selected.track != null && selected.mag_heading != null) {
+    } else if (0 && !globeIndex && magResult && selected.gs != null && selected.tas != null && selected.track != null && selected.mag_heading != null) {
+        // disable calculating wind in the webinterface, it can be VERY inaccurate
+        // use readsb if you want wind speeds :)
 
         const trk = (Math.PI / 180) * selected.track;
         const hdg = (Math.PI / 180) * heading;
@@ -3908,6 +4019,18 @@ function refreshHighlighted() {
         jQuery('#highlighted_registration').text("n/a");
     }
 
+    let highlightedOperator = null;
+    if (highlighted.getAirline) {
+        highlightedOperator = highlighted.getAirline();
+    } else {
+        highlightedOperator = lookupAirlineForCallsign(highlighted.name, highlighted.registration);
+    }
+    if (highlightedOperator) {
+        jQuery('#highlighted_airline').text(highlightedOperator.n || 'n/a');
+    } else {
+        jQuery('#highlighted_airline').text('n/a');
+    }
+
     jQuery('#highlighted_speed').text(format_speed_long(highlighted.gs, DisplayUnits));
 
     jQuery("#highlighted_altitude").text(format_altitude_long(adjust_baro_alt(highlighted.altitude), highlighted.vert_rate, DisplayUnits));
@@ -3994,6 +4117,20 @@ function refreshFeatures() {
         return xf - yf;
     }
 
+    function compareAlphaCI(xa, ya) {
+        // only used by the airline column for now
+        // assumes ASCII strings from the database
+        if (xa === ya)
+            return 0;
+        xa = xa ? xa.toLowerCase() : '';
+        ya = ya ? ya.toLowerCase() : '';
+        if (xa < ya)
+            return -1;
+        if (xa > ya)
+            return 1;
+        return 0;
+    }
+
     const cols = planeMan.cols = {};
 
     cols.icao = {
@@ -4019,6 +4156,22 @@ function refreshFeatures() {
         },
         html: flightawareLinks,
         text: 'Callsign' };
+    cols.airline = {
+        text: 'Airline',
+        sort: function () { sortBy('airline', compareAlphaCI, function(x) {
+            let operatorData = x.getAirline ? x.getAirline() : lookupAirlineForCallsign(x.name, x.registration);
+            return operatorData ? (operatorData.n || '') : null;
+        }); },
+        value: function(plane) {
+            let operatorData = plane.getAirline ? plane.getAirline() : lookupAirlineForCallsign(plane.name, plane.registration);
+            if (!operatorData) {
+                return '';
+            }
+            let title = operatorData.c ? operatorData.c + (operatorData.r ? ' / ' + '&quot;' + operatorData.r + '&quot;': '') : (operatorData.r || '');
+            return '<span title="' + title + '">' + (operatorData.n || '') + '</span>';
+        },
+        html: true
+    };
     if (routeApiUrl) {
         cols.route = {
             sort: function () { sortBy('route', compareAlpha, function(x) { return x.routeColumn }); },
@@ -4798,7 +4951,7 @@ function adjustInfoBlock() {
     }
     jQuery('#selected_infoblock').css("width", infoBlockWidth * globalScale + 'px');
 
-    jQuery('.ol-scale-line').css('left', (infoBlockWidth * globalScale + 8) + 'px');
+    jQuery('.ol-scale-line, #zoomLevel').css('left', (infoBlockWidth * globalScale + 8) + 'px');
     jQuery('#replayBar').css('left', (infoBlockWidth * globalScale + 8) + 'px');
 
     if (SelectedPlane && toggles['enableInfoblock'].state) {
@@ -4824,7 +4977,7 @@ function adjustInfoBlock() {
             jQuery("#sidebar_container").css('margin-left', '0');
         //jQuery('#sidebar_canvas').css('margin-bottom', 0);
 
-        jQuery('.ol-scale-line').css('left', '8px');
+        jQuery('.ol-scale-line, #zoomLevel').css('left', '8px');
         jQuery('#replayBar').css('left', '0px');
         jQuery('#credits').css('bottom', '');
         jQuery('#credits').css('left', '');
@@ -4883,7 +5036,7 @@ function onDisplayUnitsChanged(e) {
     // Reset map scale line units
     OLMap.getControls().forEach(function(control) {
         if (control instanceof ol.control.ScaleLine) {
-            control.setUnits(DisplayUnits);
+            control.setUnits(units_for('distance', DisplayUnits));
         }
     });
 
@@ -5066,7 +5219,7 @@ function invertMap(evt){
     }
 
     function loadLegend() {
-        let baseLegend = (DisplayUnits === 'metric') ? 'images/alt_legend_m.svg' : 'images/alt_legend_ft.svg';
+        let baseLegend = (units_for('altitude', DisplayUnits) === 'metric') ? 'images/alt_legend_m.svg' : 'images/alt_legend_ft.svg';
 
         jQuery.get(baseLegend, function (data) {
             jQuery('#altitude_chart_button').css("background-image", createLegendUrl(data));
@@ -5307,14 +5460,17 @@ function updateAltFilter() {
         enabled = true;
 
     if (!enabled) {
+        // no altitude filter: leave min/max unset, otherwise altFiltered() hides
+        // everything without an altitude (AIS ships, aircraft without altitude)
         PlaneFilter.enabled = false;
         PlaneFilter.minAltitude = undefined;
         PlaneFilter.maxAltitude = undefined;
+        return;
     }
 
     PlaneFilter.enabled = enabled;
 
-    if (DisplayUnits == "metric") {
+    if (units_for('altitude', DisplayUnits) == "metric") {
         PlaneFilter.minAltitude = minAltitude * 3.2808;
         PlaneFilter.maxAltitude = maxAltitude * 3.2808;
     } else {
@@ -5671,6 +5827,9 @@ function changeZoom(init) {
     g.zoomLvl = OLMap.getView().getZoom();
 
     checkScale();
+
+    if (showZoomLevel)
+        jQuery('#zoomLevel').updateText('zoom ' + g.zoomLvl.toFixed(1));
 
     // small zoomstep, no need to change aircraft scaling
     if (!init && Math.abs(g.zoomLvl-g.zoomLvlCache) < 0.4)
@@ -6102,7 +6261,7 @@ function processURLParams(){
         OLMap.getView().setZoom(zoom);
     }
 
-    if (usp.has('mil'))
+    if (usp.has('mil') || defaultMilitaryOnly)
         toggleMilitary();
 
     if (usp.has('airport')) {
@@ -7096,9 +7255,10 @@ function drawSiteCircle() {
         circleColor = i < SiteCirclesColors.length ? SiteCirclesColors[i] : circleColor;
 
         let conversionFactor = 1000.0;
-        if (DisplayUnits === "nautical") {
+        const distUnits = units_for('distance', DisplayUnits);
+        if (distUnits === "nautical") {
             conversionFactor = 1852.0;
-        } else if (DisplayUnits === "imperial") {
+        } else if (distUnits === "imperial") {
             conversionFactor = 1609.0;
         }
 
@@ -8590,10 +8750,15 @@ function setAutoselect() {
     autoSelectClosest();
 }
 function registrationLink(plane) {
-    
+    if (registrationLinkTemplate) {
+        const values = { REGISTRATION: plane.registration, ICAO: plane.icao, TYPE: plane.icaoType || '' };
+        return registrationLinkTemplate.replace(/REGISTRATION|ICAO|TYPE/g, (m) => encodeURIComponent(values[m]));
+    }
+
     const countryLinks = {
-        Brazil: (reg) => `https://sistemas.anac.gov.br/aeronaves/cons_rab_resposta_en.asp?textMarca=${reg}`,
-        Australia: (reg) => `https://www.casa.gov.au/search-centre/aircraft-register?reg=${reg.replace(/^VH-/, '')}`,
+        Brazil: (reg) => `https://aeronaves.anac.gov.br/aeronaves/cons_rab_resposta_en.asp?textMarca=${reg}`,
+        // CASA only lists VH- regs (not RAAus 24-xxxx or ADF A56-xxx)
+        Australia: (reg) => reg.startsWith('VH-') ? `https://www.casa.gov.au/search-centre/aircraft-register?reg=${reg.slice(3)}` : '',
         Jamaica: (reg) => `https://www.jcaa.gov.jm/aircraft-registry/${reg}`,
         Montenegro: (reg) => `https://www.caa.me/en/registri?field_registarska_oznaka1_value=${reg}`,
         Norway: (reg) => `https://www.luftfartstilsynet.no/aktorer/norges-luftfartoyregister/registrerte-luftfartoy/?mark=${reg}`,

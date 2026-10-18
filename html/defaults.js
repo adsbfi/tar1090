@@ -22,6 +22,13 @@ let MessageRateInTitle = false;
 // plane table and in the detailed plane info. Valid values are
 // "nautical", "metric", or "imperial".
 let DisplayUnits = "nautical";
+// Override DisplayUnits for a single quantity, for example altitude in feet
+// while everything else is metric. Same values as DisplayUnits, null follows
+// DisplayUnits. The Units dropdown in the settings doesn't affect overridden quantities.
+let altitudeUnits = null;
+let verticalRateUnits = null;
+let speedUnits = null;
+let distanceUnits = null;
 
 // -- Map settings ----------------------------------------
 // These settings are overridden by any position information
@@ -113,6 +120,10 @@ let outlineWidth = 0.90;
 let monochromeMarkers = null;
 let monochromeTracks = null;
 
+// draw a dashed line from the selected aircraft in its direction of travel
+// covering this many minutes at the current ground speed, 0 disables
+let headingLineMinutes = 0;
+
 let altitudeChartDefaultState = true;
 
 // These settings control the coloring of aircraft by altitude.
@@ -188,7 +199,10 @@ let ColorByAlt = {
 	stale :    { h: 0, s: -35, l: 9 },
 
 	// Changes added to the color of planes that have positions from mlat
-	mlat :     { h: 0, s: 0, l: 0 }
+	mlat :     { h: 0, s: 0, l: 0 },
+
+	// HSL for planes that are squawking IDENT
+	ident :    { h: 0, s: 0, l: 100 }
 };
 
 // For a monochrome display try this:
@@ -234,6 +248,8 @@ let BingMapsAPIKey = null;
 //
 let MapboxAPIKey = null;
 
+let carto_api_key = null;
+
 let pf_data = ["chunks/pf.json"]
 
 let mapOrientation = 0; // This determines what is up, normally north (0 degrees)
@@ -250,6 +266,7 @@ let utcTimesHistoric = true;
 // Only display labels when zoomed in this far:
 let labelZoom = 0;
 let labelZoomGround = 14.8;
+let labelZoomAIS = 11.8;
 
 // font family for labels, default bold, could be empty or italic as well
 let labelStyle = 'bold';
@@ -259,6 +276,18 @@ let labelScale = 1;
 // labelFont this is now generated from the detailed settings above, setting this in config.js won't
 // have ANY effect
 let labelFont;
+
+// show the current map zoom level above the scale line
+let showZoomLevel = false;
+
+// Default state of the U / T / L / O / K buttons on page load.
+// L / O / K are remembered by the browser once clicked, the default only applies before that.
+// O has no visible effect unless labels (L) are on.
+let defaultMilitaryOnly = false;    // U: only show military aircraft
+let defaultAllTracks = false;       // T: show all tracks
+let defaultLabels = false;          // L: aircraft labels
+let defaultExtendedLabels = 0;      // O: label extension, 0 - 3
+let defaultTrackLabels = false;     // K: track labels
 
 // some scaling for fonts and things
 let globalScale = 1;
@@ -281,6 +310,12 @@ let planespottersLinks = false;
 
 // show links to various registration websites (not all countries)
 let registrationLinks = true;
+// custom link for the registration, overrides the per country links (requires registrationLinks)
+// placeholders: REGISTRATION, ICAO, TYPE (type code, may be empty), values are URL-encoded
+let registrationLinkTemplate = null;
+
+// enable callsign-based airline lookup from the operators database
+let airlineLookup = true;
 
 // Filter implausible positions (required speed > Mach 2.5)
 // valid values: true, false, "onlyMLAT" ("" required)
@@ -312,6 +347,7 @@ let HideCols = [
 //	"#flight",
 //	"#route",
 	"#registration",
+	"#airline",
 //	"#type",
 //	"#squawk",
 //	"#altitude",
