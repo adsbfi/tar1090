@@ -15,6 +15,13 @@
 // plane table and in the detailed plane info. Valid values are
 // "nautical", "metric", or "imperial".
 //DisplayUnits = "nautical";
+// Override DisplayUnits for a single quantity (altitudeUnits, verticalRateUnits,
+// speedUnits, distanceUnits), same values as DisplayUnits. The Units dropdown in
+// the settings doesn't affect overridden quantities.
+// e.g. metric everywhere except altitude in feet:
+//DisplayUnits = "metric";
+//altitudeUnits = "nautical";
+//verticalRateUnits = "nautical";
 
 // -- Map settings ----------------------------------------
 // These settings are overridden by any position information
@@ -129,6 +136,10 @@
 //monochromeTracks = "#000000";
 //
 
+// draw a dashed line from the selected aircraft in its direction of travel
+// covering this many minutes at the current ground speed, 0 disables
+// headingLineMinutes = 5;
+
 // altitudeChartDefaultState = true;
 
 // These settings control the coloring of aircraft by altitude.
@@ -173,7 +184,10 @@ ColorByAlt = {
 	stale :    { h: 0, s: -10, l: +30 },
 
 	// Changes added to the color of planes that have positions from mlat
-	mlat :     { h: 0, s: -10, l: -10 }
+	mlat :     { h: 0, s: -10, l: -10 },
+
+	// HSL for planes that are squawking IDENT
+	ident :    { h: 0, s: 0, l: 100 }
 };
 
 */
@@ -213,6 +227,9 @@ ColorByAlt = {
 //   MapboxAPIKey = "your key here";
 //
 //MapboxAPIKey = null;
+//
+// Carto api key
+//carto_api_key = "";
 
 // This determines what is up, default is north (0 degrees)
 //mapOrientation = 0;
@@ -225,12 +242,25 @@ ColorByAlt = {
 
 // Only display labels when zoomed in this far:
 //labelZoom = 8;
-//labelZoomGround = 12.5;
+//labelZoomGround = 14.8;
+//labelZoomAIS = 11.8;
 
 // font family for labels, default bold, could be empty or italic as well
 // labelStyle = 'bold';
 // labelFamily = 'Tahoma, Verdana, Helvetica, sans-serif';
 // labelScale = 1;
+
+// show the current map zoom level above the scale line
+// showZoomLevel = true;
+
+// Default state of the U / T / L / O / K buttons on page load.
+// L / O / K are remembered by the browser once clicked, the default only applies before that.
+// O has no visible effect unless labels (L) are on.
+// defaultMilitaryOnly = false;    // U: only show military aircraft
+// defaultAllTracks = false;       // T: show all tracks
+// defaultLabels = false;          // L: aircraft labels
+// defaultExtendedLabels = 0;      // O: label extension, 0 - 3
+// defaultTrackLabels = false;     // K: track labels
 
 // globalScale = 1;
 // userScale = 1;
@@ -256,6 +286,12 @@ ColorByAlt = {
 
 // show links to various registration websites (not all countries)
 // registrationLinks = true;
+// custom link for the registration, overrides the per country links (requires registrationLinks)
+// placeholders: REGISTRATION, ICAO, TYPE (type code, may be empty), values are URL-encoded
+// registrationLinkTemplate = 'https://duckduckgo.com/?q=TYPE+REGISTRATION&iax=images&ia=images';
+
+// enable callsign-based airline lookup from the operators database
+// airlineLookup = true;
 
 // Filter implausible positions (required speed > Mach 3.5)
 // valid values: true, false, "onlyMLAT" ("" required)
@@ -281,13 +317,14 @@ ColorByAlt = {
 //squareMania = false;
 
 // Columns that have a // in front of them are shown.
-/* // remove this line to mofify columns (and the one at the end)
+/* // remove this line to modify columns (and the one at the end)
 HideCols = [
 	"#icao",
 //	"#country",
 //	"#flight",
 //	"#route",
 	"#registration",
+	"#airline",
 //	"#type",
 //	"#squawk",
 //	"#altitude",
