@@ -19,9 +19,10 @@
 // speedUnits, distanceUnits), same values as DisplayUnits. The Units dropdown in
 // the settings doesn't affect overridden quantities.
 // e.g. metric everywhere except altitude in feet:
-//DisplayUnits = "metric";
 //altitudeUnits = "nautical";
 //verticalRateUnits = "nautical";
+//speedUnits = "nautical";
+//distanceUnits = "nautical";
 
 // -- Map settings ----------------------------------------
 // These settings are overridden by any position information
@@ -96,6 +97,7 @@
 // opacities for various overlays
 // nexradOpacity = 0.35
 // dwdRadolanOpacity = 0.30;
+// imsRadarOpacity = 0.70;
 // rainViewerRadarOpacity = 0.30;
 // rainViewerCloudsOpacity = 0.30;
 // noaaInfraredOpacity = 0.35;
@@ -142,6 +144,9 @@
 
 // altitudeChartDefaultState = true;
 
+// HSL for planes that are squawking IDENT
+// identOverrideColor = { h: 0, s: 0, l: 100 }
+
 // These settings control the coloring of aircraft by altitude.
 // All color values are given as Hue (0-359) / Saturation (0-100) / Lightness (0-100)
 //
@@ -185,9 +190,6 @@ ColorByAlt = {
 
 	// Changes added to the color of planes that have positions from mlat
 	mlat :     { h: 0, s: -10, l: -10 },
-
-	// HSL for planes that are squawking IDENT
-	ident :    { h: 0, s: 0, l: 100 }
 };
 
 */
@@ -380,6 +382,7 @@ HideCols = [
 // baseInfoBlockWidth = 200;
 
 //enableDWD = true;
+//enableIMS = true;
 
 // Display only the last leg of a flight in globeIndex mode.
 //lastLeg = true;
@@ -418,26 +421,69 @@ HideCols = [
 /*
 tableColors = {
     unselected: {
-        adsb: "#d8f4ff",
+        adsb:      "#d8f4ff",
         mlat:      "#FDF7DD",
         uat:       "#C4FFDC",
-        satellite: "#C4FFDC",
-        other:     "#d8d8ff",
+        adsr:      "#C4FFDC",
+        adsc:      "#9efa9e",
+        modeS:     "#d8d8ff",
         tisb:      "#ffd8e6",
         unknown:   "#dcdcdc",
-        squawk7500:"#ff5555",
-        squawk7600:"#00ffff",
-        squawk7700:"#ffff00",
+        other:     "#dcdcdc",
+        ais:       "#dcdcdc",
     },
     selected: {
         adsb:      "#88DDFF",
         mlat:      "#F1DD83",
         uat:       "#66FFA6",
-        satellite: "#66FFA6",
-        other:     "#BEBEFF",
+        adsr:      "#66FFA6",
+        adsc:      "#75f075",
+        modeS:     "#BEBEFF",
         tisb:      "#FFC1D8",
         unknown:   "#bcbcbc",
+        other:     "#bcbcbc",
+        ais:       "#bcbcbc",
     },
+    special: {
+        7500:      "#ff0000",
+        7600:      "#ff0000",
+        7700:      "#ff0000",
+    }
+};
+*/
+
+// table colors for dark mode, if not set they are derived from tableColors by darkening them
+/*
+tableColorsDark = {
+    unselected: {
+        adsb:      "#2a5363",
+        mlat:      "#60572e",
+        uat:       "#295f3e",
+        adsr:      "#295f3e",
+        adsc:      "#275327",
+        modeS:     "#2a2a63",
+        tisb:      "#632a3f",
+        unknown:   "#424242",
+        other:     "#424242",
+        ais:       "#424242",
+    },
+    selected: {
+        adsb:      "#234552",
+        mlat:      "#4a4326",
+        uat:       "#204b32",
+        adsr:      "#204b32",
+        adsc:      "#244724",
+        modeS:     "#28285d",
+        tisb:      "#5e283c",
+        unknown:   "#383838",
+        other:     "#383838",
+        ais:       "#383838",
+    },
+    special: {
+        7500:      "#ff0000",
+        7600:      "#ff0000",
+        7700:      "#ff0000",
+    }
 };
 */
 

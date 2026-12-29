@@ -475,7 +475,7 @@ function fetchDone(data) {
         if (!g.firstFetchDone) { afterFirstFetch(); };
 
         // Check for stale receiver data
-        if (last == now && !globeIndex) {
+        if (notNewCounter > 0 && !globeIndex) {
             StaleReceiverCount++;
             if (StaleReceiverCount > 5) {
                 jQuery("#update_error_detail").text("The data from the server hasn't been updated in a while.");
@@ -514,11 +514,14 @@ function db_load_operators_cache() {
     });
 }
 
-function lookupAirlineForCallsign(callsign, registration) {
+function lookupAirlineForCallsign(callsign, registration, category) {
     if (!airlineLookup || !operatorsCache) {
         return null;
     }
     if (!callsign) {
+        return null;
+    }
+    if (category && category.startsWith('C')) {
         return null;
     }
 
@@ -554,7 +557,7 @@ function updateSelectedAirline(selected) {
     }
     jQuery('#selected_airline_row').removeClass('hidden');
 
-    let operatorData = selected.getAirline ? selected.getAirline() : lookupAirlineForCallsign(selected.name, selected.registration);
+    let operatorData = selected.getAirline();
     if (operatorData) {
         let title = operatorData.c ? operatorData.c + (operatorData.r ? ' / ' + '"' + operatorData.r + '"' : '') : (operatorData.r || '');
         jQuery('#selected_airline').updateText(operatorData.n || 'n/a');
@@ -791,7 +794,7 @@ function fetchData(options) {
                 urlIndex: i,
             });
         } else {
-            req = jQuery.ajax({ url: `${ac_url[i]}`, dataType: 'json', urlIndex: i });
+            req = jQuery.ajax({ url: `${ac_url[i]}`, dataType: 'json', timeout: 15000, urlIndex: i });
         }
         FetchPending.push(req);
 
@@ -3055,17 +3058,19 @@ function initMap() {
     });
 
     tableColorsLight = tableColors;
-    tableColorsDark = JSON.parse(JSON.stringify(tableColors));
-    let darkVals = Object.values(tableColorsDark);
-    for (let i in ['selected', 'unselected']) {
-        let obj = darkVals[i];
-        let keys = Object.keys(obj)
-        for (let j in keys) {
-            let key = keys[j];
-            let hsl = hexToHSL(obj[key]);
-            hsl[1] *= 0.4;
-            hsl[2] *= 0.3;
-            obj[key] = hslToRgb(hsl);
+    if (!tableColorsDark) {
+        tableColorsDark = JSON.parse(JSON.stringify(tableColors));
+        let darkVals = Object.values(tableColorsDark);
+        for (let i in ['selected', 'unselected']) {
+            let obj = darkVals[i];
+            let keys = Object.keys(obj)
+            for (let j in keys) {
+                let key = keys[j];
+                let hsl = hexToHSL(obj[key]);
+                hsl[1] *= 0.4;
+                hsl[2] *= 0.3;
+                obj[key] = hslToRgb(hsl);
+            }
         }
     }
     new Toggle({
@@ -3527,6 +3532,12 @@ function refreshPhoto(selected) {
                 displayPhoto();
             }
         });
+        req.fail(function() {
+            this.plane.psAPIresponse = {'photos': []};
+            if (SelectedPlane == this.plane) {
+                displayPhoto();
+            }
+        });
     } else if (planespottingAPI) {
         let req = jQuery.ajax({
             url: 'https://www.planespotting.be/api/objects/imagesRegistration.php?registration=' + selected.registration,
@@ -3618,7 +3629,7 @@ function refreshSelected() {
             if (flightawareLinks) {
                 jQuery('#selected_registration').html(getFlightAwareIdentLink(selected.registration, selected.registration));
             } else if (registrationLinks && registrationLink(selected)) {
-                jQuery('#selected_registration').html(`<a class="link" target="_blank" href="${registrationLink(selected)}">${selected.registration}</a>`);
+                jQuery('#selected_registration').html(`<a class="link" target="_blank" href="${escapeHtml(registrationLink(selected))}">${escapeHtml(selected.registration)}</a>`);
             } else {
                 jQuery('#selected_registration').updateText(selected.registration);
             }
@@ -4020,12 +4031,7 @@ function refreshHighlighted() {
         jQuery('#highlighted_registration').text("n/a");
     }
 
-    let highlightedOperator = null;
-    if (highlighted.getAirline) {
-        highlightedOperator = highlighted.getAirline();
-    } else {
-        highlightedOperator = lookupAirlineForCallsign(highlighted.name, highlighted.registration);
-    }
+    let highlightedOperator = highlighted.getAirline();
     if (highlightedOperator) {
         jQuery('#highlighted_airline').text(highlightedOperator.n || 'n/a');
     } else {
@@ -4160,11 +4166,11 @@ function refreshFeatures() {
     cols.airline = {
         text: 'Airline',
         sort: function () { sortBy('airline', compareAlphaCI, function(x) {
-            let operatorData = x.getAirline ? x.getAirline() : lookupAirlineForCallsign(x.name, x.registration);
+            let operatorData = x.getAirline();
             return operatorData ? (operatorData.n || '') : null;
         }); },
         value: function(plane) {
-            let operatorData = plane.getAirline ? plane.getAirline() : lookupAirlineForCallsign(plane.name, plane.registration);
+            let operatorData = plane.getAirline();
             if (!operatorData) {
                 return '';
             }
@@ -5480,12 +5486,17 @@ function updateAltFilter() {
     }
 }
 
+function escapeHtml(text) {
+    const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(text).replace(/[&<>"']/g, (c) => entities[c]);
+}
+
 function getFlightAwareIdentLink(ident, linkText) {
     if (ident !== null && ident !== "") {
         if (!linkText) {
             linkText = ident;
         }
-        return '<a class="link" target="_blank" href="https://flightaware.com/live/flight/' + ident.trim() + '" rel="noreferrer">' + linkText + '</a>';
+        return '<a class="link" target="_blank" href="https://flightaware.com/live/flight/' + encodeURIComponent(ident.trim()) + '" rel="noreferrer">' + escapeHtml(linkText) + '</a>';
     }
 
     return "";
@@ -5567,7 +5578,7 @@ Filter.prototype.set = function(val) {
         filters_active.push(this);
     }
     if (!val && list_index >= 0) {
-        filters_active.splice(list_index);
+        filters_active.splice(list_index, 1);
     }
 
     refreshFilter();
@@ -5696,11 +5707,11 @@ function getFlightAwareModeSLink(code, ident, linkText) {
             linkText = "FlightAware: " + code.toUpperCase();
         }
 
-        let linkHtml = "<a class=\"link\" target=\"_blank\" href=\"https://flightaware.com/live/modes/" + code ;
+        let linkHtml = "<a class=\"link\" target=\"_blank\" href=\"https://flightaware.com/live/modes/" + encodeURIComponent(code);
         if (ident != null && ident !== "") {
-            linkHtml += "/ident/" + ident.trim();
+            linkHtml += "/ident/" + encodeURIComponent(ident.trim());
         }
-        linkHtml += "/redirect\" rel=\"noreferrer\">" + linkText + "</a>";
+        linkHtml += "/redirect\" rel=\"noreferrer\">" + escapeHtml(linkText) + "</a>";
         return linkHtml;
     }
 
@@ -5717,7 +5728,7 @@ function getPhotoLink(ac) {
             return "";
         return "<a class=\"link\" target=\"_blank\" href=\"https://flightaware.com/photos/aircraft/" + ac.registration.replace(/[^0-9a-z]/ig,'') + "\" rel=\"noreferrer\">FA Photos</a>";
     } else if (showPictures) {
-        return "<a class=\"link\" target=\"_blank\" href=\"https://www.planespotters.net/hex/" + ac.icao.toUpperCase() + "\" rel=\"noreferrer\">View on g.planespotters</a>";
+        return "<a class=\"link\" target=\"_blank\" href=\"https://www.planespotters.net/hex/" + encodeURIComponent(ac.icao.toUpperCase()) + "\" rel=\"noreferrer\">View on g.planespotters</a>";
     }
 }
 
@@ -6668,7 +6679,7 @@ function updateAddressBar() {
 
     if (icaoFilter && !showTrace) {
         string += (string ? '&' : '?');
-        string += 'icaoFilter=' + icaoFilter.join(',')
+        string += 'icaoFilter=' + icaoFilter.map(encodeURIComponent).join(',')
     }
 
     if (shareBaseUrl) {
@@ -7932,7 +7943,9 @@ function loadReplay(ts) {
     let lastAvailable = new Date();
     lastAvailable.setUTCMinutes(Math.floor(lastAvailable.getUTCMinutes() / 30) * 30);
     lastAvailable.setUTCSeconds(0);
-    lastAvailable = lastAvailable.getTime() - 10 * 1000;
+    // don't try and retrieve heatmap files for 60 seconds the nominal creation
+    // there is up to 30 second delay or so in readsb for creating them after the timeframe is over
+    lastAvailable = lastAvailable.getTime() - 60 * 1000;
     if (ts.getTime() > lastAvailable) {
         ts = new Date(lastAvailable);
         ts.setUTCMinutes(Math.floor(ts.getUTCMinutes() / 30) * 30 + 1);
@@ -8606,7 +8619,9 @@ function refreshHistory() {
             noLongerHidden();
         }
     }).fail(function() {
-        setTimeout(refreshHistory, 500);
+        // one shared retry timer, so repeated visibility changes don't start parallel retry loops
+        clearTimeout(g.refreshHistoryTimer);
+        g.refreshHistoryTimer = setTimeout(refreshHistory, 500);
     });
 }
 
@@ -8762,6 +8777,7 @@ function registrationLink(plane) {
         Australia: (reg) => reg.startsWith('VH-') ? `https://www.casa.gov.au/search-centre/aircraft-register?reg=${reg.slice(3)}` : '',
         Jamaica: (reg) => `https://www.jcaa.gov.jm/aircraft-registry/${reg}`,
         Montenegro: (reg) => `https://www.caa.me/en/registri?field_registarska_oznaka1_value=${reg}`,
+        Netherlands: (reg) => reg.startsWith('PH-') ? `https://www.ilent.nl/onderwerpen/luchtvaart/luchtwaardigheid/eigenaren/luchtvaartuigregister#/?q=${reg}` : '',
         Norway: (reg) => `https://www.luftfartstilsynet.no/aktorer/norges-luftfartoyregister/registrerte-luftfartoy/?mark=${reg}`,
         Iceland: (reg) => `https://island.is/en/aircraft-registry?aq=${reg.replace(/^TF-/, '')}`,
         "New Zealand": (reg) => `https://www.aviation.govt.nz/aircraft/aircraft-registration/aircraft-register-search/ShowDetails/${reg.replace(/^ZK-/, '')}`,
@@ -9162,13 +9178,13 @@ function setSelectedIcao() {
         return;
     }
     selIcao = selected.icao;
-    let hex_html = "<span style='font-family: monospace;' class=identSmall>Hex:" + NBSP + selected.icao.toUpperCase() + "</span>";
+    let hex_html = "<span style='font-family: monospace;' class=identSmall>Hex:" + NBSP + escapeHtml(selected.icao.toUpperCase()) + "</span>";
     if (globeIndex || shareBaseUrl) {
         if (copiedIcao && (copiedIcao != selected.icao || new Date().getTime() - copyLinkTime > 2000)) {
             copiedIcao = null;
         }
         let copy_link_text = (copiedIcao != null) ? "Copied" : ("Copy" + NBSP + "Link");
-        let icao_link = "<span  class=identSmall><a class='link identSmall' target=\"_blank\" href=\"" + shareLink +
+        let icao_link = "<span  class=identSmall><a class='link identSmall' target=\"_blank\" href=\"" + escapeHtml(shareLink) +
             "\" onclick=\"copyShareLink(); return false;\">" + copy_link_text + "</a></span>";
         hex_html = hex_html + NBSP + NBSP + NBSP + icao_link;
     }
